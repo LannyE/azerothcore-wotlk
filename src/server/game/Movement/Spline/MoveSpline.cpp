@@ -161,6 +161,7 @@ namespace Movement
         m_Id = args.splineId;
         point_Idx_offset = args.path_Idx_offset;
         initialOrientation = args.initialOrientation;
+        VehicleExitVoluntary = args.VehicleExitVoluntary;
 
         time_passed = 0;
         vertical_acceleration = 0.f;
@@ -195,7 +196,7 @@ namespace Movement
         vertical_acceleration(0.f), initialOrientation(0.f), velocity(0.f), walk(false), effect_start_time(0),
         point_Idx(0), point_Idx_offset(0),
         // End Lanny
-        onTransport(false)
+        VehicleExitVoluntary(false), onTransport(false)
     {
         splineflags.done = true;
     }
