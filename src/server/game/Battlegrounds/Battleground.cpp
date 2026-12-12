@@ -419,12 +419,16 @@ inline void Battleground::_ProcessResurrect(uint32 diff)
                             Creature* bot = const_cast<Creature*>(cbot);
                             ASSERT(bot->IsInWorld());
                             if (!sh)
-                                sh = bot->GetMap()->GetCreature(itr->first);
+                                sh = bot->GetMap()->GetCreature(guideGuid);
                             if (sh)
                             {
                                 if (bot->GetExactDist(sh) > 15.0f)
                                     bot->NearTeleportTo(*sh);
-                                sh->CastSpell(sh, SPELL_SPIRIT_HEAL, true);
+                                if (!castVisual)
+                                {
+                                    sh->CastSpell(sh, SPELL_SPIRIT_HEAL, true);
+                                    castVisual = true;
+                                }
                             }
                             bot->CastSpell(bot, SPELL_RESURRECTION_VISUAL, true);
                             m_ResurrectQueue.push_back(guid);
