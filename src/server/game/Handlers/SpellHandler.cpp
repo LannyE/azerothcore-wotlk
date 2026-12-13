@@ -34,6 +34,12 @@
 #include <algorithm>
 #include <cmath>
 
+//npcbot
+#include "bot_ai.h"
+#include "botconfig.h"
+#include "botdatamgr.h"
+//end npcbot
+
 namespace
 {
 constexpr float MAX_PROJECTILE_OFFSET = 5.0f;
@@ -99,12 +105,6 @@ bool IsPointOnTrajectory(Position const& srcPos, Position const& dstPos, float e
     return std::fabs(z - expectedZ) <= MAX_PROJECTILE_Z_OFFSET;
 }
 }
-
-//npcbot
-#include "bot_ai.h"
-#include "botconfig.h"
-#include "botdatamgr.h"
-//end npcbot
 
 void WorldSession::HandleEmbeddedMovement(WorldPacket& recvPacket)
 {

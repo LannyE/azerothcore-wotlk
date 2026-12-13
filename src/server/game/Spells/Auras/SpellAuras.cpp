@@ -462,14 +462,12 @@ void Aura::_ApplyForTarget(Unit* target, Unit* caster, AuraApplication* auraApp)
 
     // set infinity cooldown state for spells
     if (m_spellInfo->IsCooldownStartedOnEvent() && !m_castItemGuid && caster)
-    {
         caster->GetSpellHistory()->StartCooldown(m_spellInfo, 0, nullptr, true);
 
-        //npcbot: infinity cd for bots
-        if (caster->IsNPCBot())
-            caster->ToCreature()->AddBotSpellCooldown(m_spellInfo->Id, std::numeric_limits<uint32>::max());
-        //end npcbot
-    }
+    //npcbot: infinity cd for bots
+    if (caster && m_spellInfo->IsCooldownStartedOnEvent() && !m_castItemGuid && caster->IsNPCBot())
+        caster->ToCreature()->AddBotSpellCooldown(m_spellInfo->Id, std::numeric_limits<uint32>::max());
+    //end npcbot
 }
 
 void Aura::_UnapplyForTarget(Unit* target, Unit* caster, AuraApplication* auraApp)
@@ -497,14 +495,12 @@ void Aura::_UnapplyForTarget(Unit* target, Unit* caster, AuraApplication* auraAp
     // reset cooldown state for spells
     // note: item based cooldowns and cooldown spell mods with charges ignored (unknown existed cases)
     if (m_spellInfo->IsCooldownStartedOnEvent() && !m_castItemGuid && caster)
-    {
         caster->GetSpellHistory()->SendCooldownEvent(GetSpellInfo());
 
-        //npcbot: release cd state for bots
-        if (caster->IsNPCBot())
-            caster->ToCreature()->ReleaseBotSpellCooldown(m_spellInfo->Id);
-        //end npcbot
-    }
+    //npcbot: release cd state for bots
+    if (caster && m_spellInfo->IsCooldownStartedOnEvent() && !m_castItemGuid && caster->IsNPCBot())
+        caster->ToCreature()->ReleaseBotSpellCooldown(m_spellInfo->Id);
+    //end npcbot
 }
 
 // removes aura from all targets

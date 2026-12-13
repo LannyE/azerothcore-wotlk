@@ -43,11 +43,6 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 
-//npcbot
-#include "botdatamgr.h"
-#include "botmgr.h"
-//end npcbot
-
 namespace
 {
 void SendGroupCancel(Player* player, std::string const& leaderName)
@@ -57,6 +52,11 @@ void SendGroupCancel(Player* player, std::string const& leaderName)
     player->SendDirectMessage(&data);
 }
 }
+
+//npcbot
+#include "botdatamgr.h"
+#include "botmgr.h"
+//end npcbot
 
 Roll::Roll(ObjectGuid _guid, LootItem const& li, bool _lootedInRaid) : itemGUID(_guid), itemid(li.itemid),
     itemRandomPropId(li.randomPropertyId), itemRandomSuffix(li.randomSuffix), itemCount(li.count), lootedInRaid(_lootedInRaid),
