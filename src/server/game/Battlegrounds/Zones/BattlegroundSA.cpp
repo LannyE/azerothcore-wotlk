@@ -801,9 +801,7 @@ GraveyardStruct const* BattlegroundSA::GetClosestGraveyard(Player* player)
 {
     GraveyardStruct const* closest = nullptr;
     float mindist = 999999.0f;
-    float x, y;
-
-    player->GetPosition(x, y);
+    float const x = player->GetPositionX();
 
     for (uint8 i = BG_SA_BEACH_GY; i < BG_SA_MAX_GY; i++)
     {
@@ -820,7 +818,7 @@ GraveyardStruct const* BattlegroundSA::GetClosestGraveyard(Player* player)
             continue;
         }
 
-        float dist = std::sqrt(pow(ret->x - x, 2) * pow(ret->y - y, 2));
+        float dist = player->GetExactDist2d(ret->x, ret->y);
         if (dist < mindist)
         {
             mindist = dist;
@@ -1092,16 +1090,10 @@ void BattlegroundSA::EventPlayerUsedGO(Player* Source, GameObject* object)
     {
         if (Source->GetTeamId() == Attackers)
         {
-            GetBgMap()->DoForAllPlayers([&](Player* player)
-                {
-                    if (player->GetTeamId() == Attackers)
-                    {
-                        if (player->GetTeamId() == TEAM_ALLIANCE)
-                            ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_ALLIANCE_CAPTURED_RELIC);
-                        else
-                            ChatHandler(player->GetSession()).PSendSysMessage(LANG_BG_SA_HORDE_CAPTURED_RELIC);
-                    }
-                });
+            if (Attackers == TEAM_ALLIANCE)
+                SendBroadcastText(BG_SA_TEXT_ALLIANCE_CAPTURED_TITAN_PORTAL, CHAT_MSG_BG_SYSTEM_ALLIANCE);
+            else
+                SendBroadcastText(BG_SA_TEXT_HORDE_CAPTURED_TITAN_PORTAL, CHAT_MSG_BG_SYSTEM_HORDE);
 
             if (Status == BG_SA_ROUND_ONE)
             {
