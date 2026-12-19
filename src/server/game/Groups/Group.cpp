@@ -186,38 +186,6 @@ Group::~Group()
     delete[] m_subGroupsCounts;
 }
 
-//npcbot
-bool Group::Create(Creature* leader)
-{
-    ASSERT(isBGGroup());
-
-    ObjectGuid leaderGuid = leader->GetGUID();
-    ObjectGuid::LowType lowguid = sGroupMgr->GenerateGroupId();
-
-    m_guid = ObjectGuid::Create<HighGuid::Group>(lowguid);
-    m_leaderGuid = leaderGuid;
-    m_leaderName = leader->GetName();
-
-    m_groupType = GROUPTYPE_BGRAID;
-
-    _initRaidSubGroupsCounter();
-
-    m_lootMethod = FREE_FOR_ALL;
-
-    m_lootThreshold = ITEM_QUALITY_UNCOMMON;
-    m_looterGuid = leaderGuid;
-    m_masterLooterGuid.Clear();
-
-    m_dungeonDifficulty = DUNGEON_DIFFICULTY_NORMAL;
-    m_raidDifficulty = RAID_DIFFICULTY_10MAN_NORMAL;
-
-    if (!AddMember(leader))
-        return false;
-
-    return true;
-}
-//end npcbot
-
 void Group::Update(uint32 diff)
 {
     UpdateLootRolls(diff);
@@ -294,6 +262,38 @@ void Group::StopLeaderOfflineTimer()
 {
     LeaderOffline = false;
 }
+
+//npcbot
+bool Group::Create(Creature* leader)
+{
+    ASSERT(isBGGroup());
+
+    ObjectGuid leaderGuid = leader->GetGUID();
+    ObjectGuid::LowType lowguid = sGroupMgr->GenerateGroupId();
+
+    m_guid = ObjectGuid::Create<HighGuid::Group>(lowguid);
+    m_leaderGuid = leaderGuid;
+    m_leaderName = leader->GetName();
+
+    m_groupType = GROUPTYPE_BGRAID;
+
+    _initRaidSubGroupsCounter();
+
+    m_lootMethod = FREE_FOR_ALL;
+
+    m_lootThreshold = ITEM_QUALITY_UNCOMMON;
+    m_looterGuid = leaderGuid;
+    m_masterLooterGuid.Clear();
+
+    m_dungeonDifficulty = DUNGEON_DIFFICULTY_NORMAL;
+    m_raidDifficulty = RAID_DIFFICULTY_10MAN_NORMAL;
+
+    if (!AddMember(leader))
+        return false;
+
+    return true;
+}
+//end npcbot
 
 bool Group::Create(Player* leader)
 {
