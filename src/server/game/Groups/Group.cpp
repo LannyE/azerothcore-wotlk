@@ -2849,6 +2849,14 @@ void Group::ResetInstances(uint8 method, bool isRaid, Player* leader)
     if (isBGGroup() || isBFGroup() || isLFGGroup())
         return;
 
+    // A summon pending into a reset copy can no longer be accepted, so close its popup now
+    auto cancelSummonsTo = [this](InstanceSave const* save)
+    {
+        for (GroupReference* itr = GetFirstMember(); itr != nullptr; itr = itr->next())
+            if (Player* member = itr->GetSource())
+                member->CancelSummonTo(save->GetMapId(), save->GetInstanceId());
+    };
+
     switch (method)
     {
         case INSTANCE_RESET_ALL:
@@ -2868,6 +2876,7 @@ void Group::ResetInstances(uint8 method, bool isRaid, Player* leader)
                     if (!map || map->ToInstanceMap()->Reset(method))
                     {
                         leader->SendResetInstanceSuccess(instanceSave->GetMapId());
+                        cancelSummonsTo(instanceSave);
                         toUnbind.push_back(instanceSave);
                     }
                     else
@@ -2896,6 +2905,7 @@ void Group::ResetInstances(uint8 method, bool isRaid, Player* leader)
                     if (!map || map->ToInstanceMap()->Reset(method))
                     {
                         leader->SendResetInstanceSuccess(instanceSave->GetMapId());
+                        cancelSummonsTo(instanceSave);
                         toUnbind.push_back(instanceSave);
                     }
                     else
