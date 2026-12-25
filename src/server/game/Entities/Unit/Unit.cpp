@@ -605,6 +605,7 @@ void Unit::Update(uint32 p_time)
         }
         _lastExtraAttackSpell = 0;
     }
+    _endedDuelOpponentGuid = ObjectGuid::Empty;
 
     // not implemented before 3.0.2
     // xinef: if attack time > 0, reduce by diff
@@ -1068,6 +1069,13 @@ bool ShouldEngageForDamage(Unit const* attacker, Unit const* target, bool isPeri
     // Periodic damage must not create or refresh PvP combat.
     return !isPeriodicDamage || !attacker->IsControlledByPlayer() || !target->IsControlledByPlayer();
 }
+
+// A duel ends for both players at once
+bool IsInDuel(Unit const* unit)
+{
+    Player const* player = unit->GetAffectingPlayer();
+    return player && player->duel;
+}
 }
 
 uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage const* cleanDamage,
@@ -1150,7 +1158,14 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
         if (spellProto)
         {
             if (attacker && damagetype != DOT && spellProto->DmgClass == SPELL_DAMAGE_CLASS_MELEE && !(spellProto->GetSchoolMask() & SPELL_SCHOOL_MASK_HOLY))
+            {
+                bool const wasInDuel = IsInDuel(attacker);
                 attacker->DealDamageShieldDamage(victim);
+
+                // The duel ended with the damage shield, so this hit is not part of it
+                if (wasInDuel && !IsInDuel(attacker))
+                    return 0;
+            }
 
             if (!spellProto->HasAttribute(SPELL_ATTR4_DAMAGE_DOESNT_BREAK_AURAS))
                 victim->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TAKE_DAMAGE, spellProto->Id, false,
@@ -2388,8 +2403,8 @@ void Unit::DealMeleeDamage(CalcDamageInfo* damageInfo, bool durabilityLoss)
     }
     //end npcbot
 
-    // Do effect if any damage done to target
-    if (damageInfo->damages[0].damage + damageInfo->damages[1].damage)
+    // Do effect if any damage done to target, unless a duel ended with this hit
+    if ((damageInfo->damages[0].damage + damageInfo->damages[1].damage) && (!wasInDuel || duelPlayer->duel))
         DealDamageShieldDamage(victim);
 }
 
@@ -2398,6 +2413,7 @@ void Unit::DealDamageShieldDamage(Unit* victim)
     // We're going to call functions which can modify content of the list during iteration over it's elements
     // Let's copy the list so we can prevent iterator invalidation
     AuraEffectList vDamageShieldsCopy(victim->GetAuraEffectsByType(SPELL_AURA_DAMAGE_SHIELD));
+    bool const wasInDuel = IsInDuel(this);
     for (AuraEffectList::const_iterator dmgShieldItr = vDamageShieldsCopy.begin(); dmgShieldItr != vDamageShieldsCopy.end(); ++dmgShieldItr)
     {
         SpellInfo const* i_spellProto = (*dmgShieldItr)->GetSpellInfo();
@@ -2451,6 +2467,10 @@ void Unit::DealDamageShieldDamage(Unit* victim)
         victim->SendMessageToSet(&data, true);
 
         Unit::DealDamage(victim, this, damage, 0, SPELL_DIRECT_DAMAGE, i_spellProto->GetSchoolMask(), i_spellProto, true);
+
+        // One shield can end a duel, the next one is not part of it
+        if (wasInDuel && !IsInDuel(this))
+            break;
     }
 }
 
@@ -3236,6 +3256,11 @@ void Unit::HandleProcExtraAttackFor(Unit* victim, uint32 count)
     while (count)
     {
         --count;
+
+        // The hit that granted the attack, or the last extra attack, can have ended a duel
+        if (HasJustEndedDuelWith(victim))
+            break;
+
         AttackerStateUpdate(victim, BASE_ATTACK, true);
     }
 }
@@ -7676,6 +7701,9 @@ bool Unit::Attack(Unit* victim, bool meleeAttack)
                 if (!HasUnitState(UNIT_STATE_MELEE_ATTACKING))
                 {
                     AddUnitState(UNIT_STATE_MELEE_ATTACKING);
+                    if (Player* player = ToPlayer())
+                        player->ResetSwingErrorMsg();
+
                     SendMeleeAttackStart(victim);
                     return true;
                 }
@@ -7769,7 +7797,12 @@ bool Unit::Attack(Unit* victim, bool meleeAttack)
         setAttackTimer(OFF_ATTACK, std::max(getAttackTimer(OFF_ATTACK), getAttackTimer(BASE_ATTACK) + int32(CalculatePct(GetFloatValue(UNIT_FIELD_BASEATTACKTIME), 50))));
 
     if (meleeAttack)
+    {
+        if (Player* player = ToPlayer())
+            player->ResetSwingErrorMsg();
+
         SendMeleeAttackStart(victim);
+    }
 
     return true;
 }
@@ -8768,12 +8801,12 @@ void Unit::SendEnergizeSpellLog(Unit* victim, uint32 spellID, uint32 damage, Pow
 void Unit::EnergizeBySpell(Unit* victim, uint32 spellID, uint32 damage, Powers powerType, bool sendLog /*= true*/)
 {
     // The client updates the power from the energize log, so without the log it needs a power update
-    victim->ModifyPower(powerType, damage, !sendLog);
+    int32 const gain = victim->ModifyPower(powerType, damage, !sendLog);
 
     // Happiness is internal hunter pet state, not combat assistance — energizing it must not generate threat
     if (powerType != POWER_HAPPINESS)
         if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellID))
-            victim->GetThreatMgr().ForwardThreatForAssistingMe(this, float(damage) / 2.0f, spellInfo, true);
+            victim->GetThreatMgr().ForwardThreatForAssistingMe(this, float(gain) / 2.0f, spellInfo, true);
 
     if (sendLog)
         SendEnergizeSpellLog(victim, spellID, damage, powerType);
@@ -11005,12 +11038,7 @@ void Unit::Mount(uint32 mount, uint32 VehicleId, uint32 creatureEntry)
             if (charm->IsCreature())
                 charm->SetUnitFlag(UNIT_FLAG_STUNNED);
 
-        WorldPacket data(SMSG_MOVE_SET_COLLISION_HGT, GetPackGUID().size() + 4 + 4);
-        data << GetPackGUID();
-        data << player->GetSession()->GetOrderCounter(); // movement counter
-        data << player->GetCollisionHeight();
-        player->SendDirectMessage(&data);
-        player->GetSession()->IncrementOrderCounter();
+        player->SendCollisionHeight();
     }
 
     RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_MOUNT);
@@ -11025,14 +11053,7 @@ void Unit::Dismount()
     RemoveUnitFlag(UNIT_FLAG_MOUNT);
 
     if (Player* player = ToPlayer())
-    {
-        WorldPacket data(SMSG_MOVE_SET_COLLISION_HGT, GetPackGUID().size() + 4 + 4);
-        data << GetPackGUID();
-        data << player->GetSession()->GetOrderCounter(); // movement counter
-        data << player->GetCollisionHeight();
-        player->SendDirectMessage(&data);
-        player->GetSession()->IncrementOrderCounter();
-    }
+        player->SendCollisionHeight();
 
     WorldPacket data(SMSG_DISMOUNT, 8);
     data << GetPackGUID();
@@ -12125,6 +12146,38 @@ void Unit::AddThreat(Unit* victim, float fThreat, SpellSchoolMask /*schoolMask*/
 }
 
 //======================================================================
+
+bool Unit::IsInDuelWith(Unit const* target) const
+{
+    Player const* player = GetAffectingPlayer();
+    return player && player->duel && player->duel->State == DUEL_STATE_IN_PROGRESS &&
+        player->duel->Opponent == target->GetAffectingPlayer();
+}
+
+bool Unit::HasJustEndedDuelWith(Unit const* target) const
+{
+    Player const* player = GetAffectingPlayer();
+    Player const* opponent = target->GetAffectingPlayer();
+    return player && opponent && player->_endedDuelOpponentGuid == opponent->GetGUID();
+}
+
+bool Unit::CanFightPlayerUnit(Unit const* target) const
+{
+    // Some creatures have UNIT_FLAG_PLAYER_CONTROLLED without a player, some summons a player without the flag
+    if (!HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED) || !GetAffectingPlayer())
+        return true;
+
+    if (!target->HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED) || !target->GetAffectingPlayer())
+        return true;
+
+    if (IsInDuelWith(target))
+        return true;
+
+    if (IsFriendlyTo(target) || target->IsFriendlyTo(this) || IsInSanctuary() || target->IsInSanctuary())
+        return false;
+
+    return target->IsPvP() || (IsFFAPvP() && target->IsFFAPvP());
+}
 
 void Unit::AtTargetAttacked(Unit* target, bool canInitialAggro)
 {
@@ -13748,6 +13801,32 @@ void Unit::StopMoving()
     init.Stop();
 }
 
+// A client that loses control of a unit stops it without a packet: it clears the moving and turning flags, not the ones
+// for swimming, flying and so on. The server has to do the same: it ignores the packets of a charmed, feared or
+// confused player, and nobody turns a cannon that its driver left.
+void Unit::StopClientMovement()
+{
+    uint32 flags = MOVEMENTFLAG_MASK_MOVING_OR_TURN;
+
+    bool const onSpline = !movespline->Finalized();
+    if (onSpline) // these two belong to the spline, which clears them when it ends
+        flags &= ~(MOVEMENTFLAG_FORWARD | MOVEMENTFLAG_BACKWARD);
+
+    if (!HasUnitMovementFlag(flags))
+        return;
+
+    RemoveUnitMovementFlag(flags);
+
+    // Other clients keep moving the unit until they are told; the start of a spline already tells them.
+    // Not SendMovementFlagUpdate, which skips rooted units: a rooted unit can turn, and no moving flag is left here
+    if (!onSpline && IsInWorld())
+    {
+        WorldPacket data;
+        BuildHeartBeatMsg(&data);
+        SendMessageToSet(&data, false);
+    }
+}
+
 void Unit::PauseMovement(uint32 timer /* = 0*/, uint8 slot /* = 0*/)
 {
     if (slot >= MAX_MOTION_SLOT)
@@ -15146,6 +15225,16 @@ void Unit::SetControlled(bool apply, UnitState state, Unit* source /*= nullptr*/
 
         AddUnitState(state);
 
+        // The client leaves its auto attack mode on this message, so send it only when an attack stops
+        auto pauseMeleeAttack = [this]()
+        {
+            if (!HasUnitState(UNIT_STATE_MELEE_ATTACKING))
+                return;
+
+            ClearUnitState(UNIT_STATE_MELEE_ATTACKING);
+            SendMeleeAttackStop(GetVictim());
+        };
+
         // A fear or confuse aura that has to wait for another state starts no movement yet, but the client must know it
         bool waiting = false;
         switch (state)
@@ -15160,8 +15249,7 @@ void Unit::SetControlled(bool apply, UnitState state, Unit* source /*= nullptr*/
             case UNIT_STATE_CONFUSED:
                 if (!HasUnitState(UNIT_STATE_STUNNED))
                 {
-                    ClearUnitState(UNIT_STATE_MELEE_ATTACKING);
-                    SendMeleeAttackStop();
+                    pauseMeleeAttack();
                     // SendAutoRepeatCancel ?
                     SetConfused(true);
                 }
@@ -15172,8 +15260,7 @@ void Unit::SetControlled(bool apply, UnitState state, Unit* source /*= nullptr*/
             case UNIT_STATE_FLEEING:
                 if (!HasUnitState(UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED))
                 {
-                    ClearUnitState(UNIT_STATE_MELEE_ATTACKING);
-                    SendMeleeAttackStop();
+                    pauseMeleeAttack();
                     // SendAutoRepeatCancel ?
                     SetFeared(true, source, isFear);
                 }
@@ -15893,6 +15980,14 @@ bool Unit::CreateVehicleKit(uint32 id, uint32 creatureEntry)
     m_vehicleKit = new Vehicle(this, vehInfo, creatureEntry);
     m_updateFlag |= UPDATEFLAG_VEHICLE;
     m_unitTypeMask |= UNIT_MASK_VEHICLE;
+
+    // The client takes both rates from the server. A player that becomes a vehicle keeps its own.
+    if (IsCreature())
+    {
+        m_speed_rate[MOVE_TURN_RATE] = vehInfo->m_turnSpeed / DefaultMoveSpeed[MOVE_TURN_RATE];
+        m_speed_rate[MOVE_PITCH_RATE] = vehInfo->m_pitchSpeed / DefaultMoveSpeed[MOVE_PITCH_RATE];
+    }
+
     return true;
 }
 
@@ -16394,9 +16489,11 @@ void Unit::KnockbackFrom(float x, float y, float speedXY, float speedZ)
         float vcos, vsin;
         GetSinCos(x, y, vsin, vcos);
 
+        uint32 const counter = player->GetSession()->GetOrderCounter();
+
         WorldPacket data(SMSG_MOVE_KNOCK_BACK, (8 + 4 + 4 + 4 + 4 + 4));
         data << GetPackGUID();
-        data << player->GetSession()->GetOrderCounter();        // movement counter
+        data << counter;                                        // movement counter
         data << float(vcos);                                    // x direction
         data << float(vsin);                                    // y direction
         data << float(speedXY);                                 // Horizontal speed
@@ -16406,6 +16503,7 @@ void Unit::KnockbackFrom(float x, float y, float speedXY, float speedZ)
         player->GetSession()->IncrementOrderCounter();
 
         player->SetCanKnockback(true);
+        player->SetPendingKnockback(counter);
         if (Player* self = ToPlayer())
             self->OnKnockbackSent();
     }
@@ -18475,27 +18573,23 @@ float Unit::GetCollisionRadius() const
 //! Return collision height sent to client
 float Unit::GetCollisionHeight() const
 {
-    float scaleMod = GetObjectScale(); // 99% sure about this
-    float defaultHeight = DEFAULT_COLLISION_HEIGHT * scaleMod;
+    // The client doesn't shrink the box of a small player
+    float const scaleMod = IsPlayer() ? std::max(GetObjectScale(), 1.0f) : GetObjectScale();
 
     CreatureDisplayInfoEntry const* displayInfo = sCreatureDisplayInfoStore.AssertEntry(GetNativeDisplayId());
     CreatureModelDataEntry const* modelData = sCreatureModelDataStore.AssertEntry(displayInfo->ModelId);
-    float collisionHeight = 0.0f;
+    float collisionHeight = modelData->CollisionHeight;
 
     if (IsMounted())
-    {
         if (CreatureDisplayInfoEntry const* mountDisplayInfo = sCreatureDisplayInfoStore.LookupEntry(GetUInt32Value(UNIT_FIELD_MOUNTDISPLAYID)))
-        {
             if (CreatureModelDataEntry const* mountModelData = sCreatureModelDataStore.LookupEntry(mountDisplayInfo->ModelId))
             {
-                collisionHeight = scaleMod * (mountModelData->MountHeight + modelData->CollisionHeight * modelData->Scale * displayInfo->scale * 0.5f);
+                float const seatHeight = mountModelData->MountHeight * mountDisplayInfo->scale;
+                collisionHeight = std::max(seatHeight + collisionHeight * 0.5f, collisionHeight);
             }
-        }
-    }
-    else
-        collisionHeight = scaleMod * modelData->CollisionHeight * modelData->Scale * displayInfo->scale;
 
-    return collisionHeight == 0.0f ? defaultHeight : collisionHeight;
+    collisionHeight *= scaleMod * modelData->Scale * displayInfo->scale;
+    return collisionHeight == 0.0f ? DEFAULT_COLLISION_HEIGHT * scaleMod : collisionHeight;
 }
 
 void Unit::Talk(std::string_view text, ChatMsg msgType, Language language, float textRange, WorldObject const* target)
