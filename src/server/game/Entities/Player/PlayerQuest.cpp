@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "ConditionMgr.h"
 #include "CreatureAI.h"
 #include "DisableMgr.h"
 #include "GameEventMgr.h"
@@ -34,6 +35,8 @@
 #include "SpellAuraEffects.h"
 #include "SpellMgr.h"
 #include "WorldSession.h"
+#include <algorithm>
+#include <iterator>
 
 /*********************************************************/
 /***                    QUEST SYSTEM                   ***/
@@ -764,15 +767,16 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     uint32 XP = rewarded ? 0 : CalculateQuestRewardXP(quest);
 
     sScriptMgr->OnPlayerQuestComputeXP(this, quest, XP);
+    uint32 paidXP = 0;
     int32 moneyRew = 0;
-    if (GetLevel() >= sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL) || sScriptMgr->OnPlayerShouldBeRewardedWithMoneyInsteadOfExp(this))
+    if (IsQuestXPPaidAsMoney())
     {
         moneyRew = quest->GetRewMoneyMaxLevel();
     }
     else
     {
         sScriptMgr->OnPlayerGiveXP(this, XP, nullptr, isLFGReward ? PlayerXPSource::XPSOURCE_QUEST_DF : PlayerXPSource::XPSOURCE_QUEST);
-        GiveXP(XP, nullptr, 1.0f, isLFGReward);
+        paidXP = GiveXP(XP, nullptr, 1.0f, isLFGReward);
     }
 
     // Give player extra money if GetRewOrReqMoney > 0 and get ReqMoney if negative
@@ -851,7 +855,7 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     SetRewardedQuest(quest_id);
 
     if (announce)
-        SendQuestReward(quest, XP);
+        SendQuestReward(quest, paidXP, moneyRew);
 
     // cast spells after mark quest complete (some spells have quest completed state requirements in spell_area data)
     if (quest->GetRewSpellCast() > 0)
@@ -1502,6 +1506,23 @@ uint32 Player::CalculateQuestRewardXP(Quest const* quest)
     return xp;
 }
 
+bool Player::IsQuestXPPaidAsMoney()
+{
+    return GetLevel() >= sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL)
+        || sScriptMgr->OnPlayerShouldBeRewardedWithMoneyInsteadOfExp(this);
+}
+
+int32 Player::GetQuestWindowMoney(Quest const* quest)
+{
+    int32 money = quest->GetRewOrReqMoney(GetLevel());
+
+    // The client shows a negative value as required money, and the quest needs all of it at the turn-in
+    if (money >= 0 && IsQuestXPPaidAsMoney())
+        money += quest->GetRewMoneyMaxLevel();
+
+    return money;
+}
+
 bool Player::GetQuestRewardStatus(uint32 quest_id) const
 {
     Quest const* qInfo = sObjectMgr->GetQuestTemplate(quest_id);
@@ -1922,8 +1943,31 @@ void Player::GroupEventHappens(uint32 questId, WorldObject const* pEventObject)
         AreaExploredOrEventHappens(questId);
 }
 
+bool Player::CanItemAffectWorldObjects(uint32 itemId) const
+{
+    if (sConditionMgr->IsItemUsedInConditions(itemId))
+        return true;
+
+    for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
+    {
+        Quest const* qInfo = sObjectMgr->GetQuestTemplate(GetQuestSlotQuestId(i));
+        if (!qInfo)
+            continue;
+
+        if (std::ranges::find(qInfo->RequiredItemId, itemId) != std::end(qInfo->RequiredItemId) ||
+            std::ranges::find(qInfo->ItemDrop, itemId) != std::end(qInfo->ItemDrop))
+            return true;
+    }
+
+    return false;
+}
+
 void Player::ItemAddedQuestCheck(uint32 entry, uint32 count)
 {
+    // Decided before the loop, which can clear a log slot; sent from Update, after the inventory has changed
+    if (CanItemAffectWorldObjects(entry))
+        _worldObjectUpdatePending = true;
+
     for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
     {
         uint32 questid = GetQuestSlotQuestId(i);
@@ -1958,11 +2002,13 @@ void Player::ItemAddedQuestCheck(uint32 entry, uint32 count)
             }
         }
     }
-    UpdateForQuestWorldObjects();
 }
 
 void Player::ItemRemovedQuestCheck(uint32 entry, uint32 count)
 {
+    if (CanItemAffectWorldObjects(entry))
+        _worldObjectUpdatePending = true;
+
     for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
     {
         uint32 questid = GetQuestSlotQuestId(i);
@@ -1999,7 +2045,6 @@ void Player::ItemRemovedQuestCheck(uint32 entry, uint32 count)
             }
         }
     }
-    UpdateForQuestWorldObjects();
 }
 
 void Player::KilledMonster(CreatureTemplate const* cInfo, ObjectGuid guid)
@@ -2444,22 +2489,16 @@ void Player::SendQuestComplete(uint32 quest_id)
     LOG_DEBUG("network", "WORLD: Sent SMSG_QUESTUPDATE_COMPLETE quest = {}", quest_id);
 }
 
-void Player::SendQuestReward(Quest const* quest, uint32 XP)
+void Player::SendQuestReward(Quest const* quest, uint32 XP, int32 money)
 {
     uint32 questid = quest->GetQuestId();
     LOG_DEBUG("network", "WORLD: Sent SMSG_QUESTGIVER_QUEST_COMPLETE quest = {}", questid);
     sGameEventMgr->HandleQuestComplete(questid);
     WorldPackets::Quest::QuestGiverQuestComplete questGiverQuestComplete;
     questGiverQuestComplete.QuestId = questid;
-    uint32 rewardMoney = quest->GetRewOrReqMoney(GetLevel());
-
-    if (!IsMaxLevel())
-        questGiverQuestComplete.Experience = XP;
-    else
-        rewardMoney += quest->GetRewMoneyMaxLevel();
-
-    questGiverQuestComplete.RewardMoney = rewardMoney;
-    questGiverQuestComplete.RewardHonor = 10 * quest->CalculateHonorGain(GetQuestLevel(quest));
+    questGiverQuestComplete.Experience = XP;
+    questGiverQuestComplete.RewardMoney = money;
+    questGiverQuestComplete.RewardHonor = 10 * quest->CalculateHonorGain(GetLevel());
     questGiverQuestComplete.RewardTalents = quest->GetBonusTalents();
     questGiverQuestComplete.RewardArena = quest->GetRewArenaPoints();
     SendDirectMessage(questGiverQuestComplete.Write());
