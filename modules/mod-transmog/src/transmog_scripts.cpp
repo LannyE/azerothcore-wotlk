@@ -20,9 +20,11 @@ Cant transmogrify rediculus items // Foereaper: would be fun to stab people with
 -- Cant think of any good way to handle this easily, could rip flagged items from cata DB
 */
 #include "Transmogrification.h"
+#include "Bag.h"
 #include "Chat.h"
 #include "ScriptedCreature.h"
 #include "ItemTemplate.h"
+#include "ObjectMgr.h"
 #include "DatabaseEnv.h"
 #include "WorldPacket.h"
 #include "Opcodes.h"
@@ -551,20 +553,26 @@ public:
                 {
                     startValue--;
                 }
-                if (sT->GetAllowHiddenTransmog())
+            }
+
+            // Hiding needs no source item, so it is offered even when there are no appearances
+            if (sT->GetAllowHiddenTransmog())
+            {
+                // Offset the start and end values to make space for invisible item entry
+                endValue--;
+                if (pageNumber != 0)
+                    startValue--;
+                else
                 {
-                    // Offset the start and end values to make space for invisible item entry
-                    endValue--;
-                    if (pageNumber != 0)
-                    {
-                        startValue--;
-                    }
-                    else
-                    {
-                        // Add invisible item entry
-                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/inv_misc_enggizmos_27:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_HIDESLOT), slot, UINT_MAX, Tstr(session, LANG_TRANSMOG_CONFIRM_HIDE_ITEM) + lineEnd, 0, false);
-                    }
+                    // Add invisible item entry
+                    AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG,
+                        "|TInterface/ICONS/inv_misc_enggizmos_27:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_HIDESLOT),
+                        slot, UINT_MAX, Tstr(session, LANG_TRANSMOG_CONFIRM_HIDE_ITEM) + lineEnd, 0, false);
                 }
+            }
+
+            if (!allowedItems.empty())
+            {
                 for (uint32 i = startValue; i <= endValue; i++)
                 {
                     if (allowedItems.empty() || i > allowedItems.size() - 1)
