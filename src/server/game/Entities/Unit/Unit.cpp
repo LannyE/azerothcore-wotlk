@@ -2049,14 +2049,13 @@ void Unit::CalculateMeleeDamage(Unit* victim, CalcDamageInfo* damageInfo, Weapon
         }
     }
 
-    //NpcBot mod: check custom melee outcome
-    if (IsNPCBot())
-        damageInfo->hitOutCome = ToCreature()->BotRollMeleeOutcomeAgainst(damageInfo->target, damageInfo->attackType, meleeSpell);
-    else
-    //End NpcBot
     if (meleeSpell)
         damageInfo->hitOutCome = RollMeleeOutcomeWithSpell(damageInfo->target, meleeSpell);
+    //NpcBot mod: check custom melee outcome
+    else if (IsNPCBot())
+        damageInfo->hitOutCome = ToCreature()->BotRollMeleeOutcomeAgainst(damageInfo->target, damageInfo->attackType);
     else
+    //End NpcBot
         damageInfo->hitOutCome = RollMeleeOutcomeAgainst(damageInfo->target, damageInfo->attackType);
 
     // The dodge and parry of a melee class spell count for the swing that carries it
