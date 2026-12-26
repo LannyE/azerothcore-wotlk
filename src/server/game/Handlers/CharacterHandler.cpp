@@ -1030,7 +1030,6 @@ void WorldSession::HandlePlayerLoginFromDB(LoginQueryHolder const& holder)
     if (Group* group = pCurrChar->GetGroup())
     {
         group->SendUpdate();
-        group->ResetMaxEnchantingLevel();
         if (group->GetLeaderGUID() == pCurrChar->GetGUID())
             group->StopLeaderOfflineTimer();
     }
@@ -1246,6 +1245,10 @@ void WorldSession::HandlePlayerLoginToCharInWorld(Player* pCurrChar)
 
     // The attack goes on, but the client has forgotten its swing error
     pCurrChar->ResetSwingErrorMsg();
+
+    // The client starts in the normal phase, and the phase auras aren't loaded again
+    if (pCurrChar->GetPhaseMask() != PHASEMASK_NORMAL)
+        SendSetPhaseShift(pCurrChar->GetPhaseMask());
 
     pCurrChar->SendDungeonDifficulty(false);
 
