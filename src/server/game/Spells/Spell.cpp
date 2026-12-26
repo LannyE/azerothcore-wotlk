@@ -4351,7 +4351,7 @@ void Spell::_cast(bool skipCheck)
         //npcbot: disable for npcbots
         if (!unitCaster->IsNPCBot())
         //end npcbot
-            unitCaster->AttackStop();
+        unitCaster->AttackStop();
     }
 
     bool resetAttackTimers = unitCaster && IsAutoActionResetSpell() && !m_spellInfo->HasAttribute(SPELL_ATTR2_DO_NOT_RESET_COMBAT_TIMERS);

@@ -828,7 +828,6 @@ void ThreatManager::ProcessAIUpdates()
 {
     // modifiers by spell
     if (spell)
-	{
         if (Player* modOwner = victim->GetSpellModOwner())
             modOwner->ApplySpellMod(spell->Id, SPELLMOD_THREAT, threat);
 
@@ -836,7 +835,6 @@ void ThreatManager::ProcessAIUpdates()
         if (victim->GetTypeId() == TYPEID_UNIT && victim->ToCreature()->GetBotAI())
             BotMgr::ApplyBotThreatMods(victim, spell, threat);
         //end npcbot
-    }
 
     // modifiers by effect school
     ThreatManager const& victimMgr = victim->GetThreatMgr();
