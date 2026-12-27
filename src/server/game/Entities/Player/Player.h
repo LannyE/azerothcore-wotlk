@@ -43,6 +43,8 @@
 #include "Unit.h"
 #include "WorldSession.h"
 #include <atomic>
+#include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -71,6 +73,11 @@ class UpdateMask;
 // NpcBot mod
 class BotMgr;
 // end NpcBot mod
+
+namespace Acore
+{
+    class VisibilityUpdateBatch;
+}
 
 typedef std::deque<Mail*> PlayerMails;
 typedef void(*bgZoneRef)(Battleground*, WorldPackets::WorldState::InitWorldStates&);
@@ -1278,7 +1285,8 @@ public:
     [[nodiscard]] uint8 GetBankBagSlotCount() const { return GetByteValue(PLAYER_BYTES_2, 2); }
     void SetBankBagSlotCount(uint8 count) { SetByteValue(PLAYER_BYTES_2, 2, count); }
     [[nodiscard]] bool HasItemCount(uint32 item, uint32 count = 1, bool inBankAlso = false) const;
-    bool HasItemFitToSpellRequirements(SpellInfo const* spellInfo, Item const* ignoreItem = nullptr) const;
+    bool HasItemFitToSpellRequirements(SpellInfo const* spellInfo, Item const* ignoreItem = nullptr,
+        bool strict = false) const;
     bool CanNoReagentCast(SpellInfo const* spellInfo) const;
     [[nodiscard]] bool HasItemOrGemWithIdEquipped(uint32 item, uint32 count, uint8 except_slot = NULL_SLOT) const;
     [[nodiscard]] bool HasItemOrGemWithLimitCategoryEquipped(uint32 limitCategory, uint32 count, uint8 except_slot = NULL_SLOT) const;
@@ -1727,6 +1735,7 @@ public:
     void SendPetMode(Unit* pet);
     [[nodiscard]] bool HasSpell(uint32 spell) const override;
     [[nodiscard]] bool HasActiveSpell(uint32 spell) const;            // show in spellbook
+    [[nodiscard]] OverrideSpellDataEntry const* GetOverrideSpellData() const;
     [[nodiscard]] bool HasOverrideSpell(uint32 spell) const;
     [[nodiscard]] bool IsSpellFitByClassAndRace(uint32 spell_id) const;
     bool IsNeedCastPassiveSpellAtLearn(SpellInfo const* spellInfo) const;
@@ -2019,6 +2028,7 @@ public:
     void ApplyHealthRegenBonus(int32 amount, bool apply);
     void UpdateManaRegen();
     void UpdateEnergyRegen();
+    void UpdatePowerRegenFlatModifier(Powers power);
     void UpdateRuneRegen(RuneType rune);
 
     [[nodiscard]] ObjectGuid GetLootGUID() const { return m_lootGuid; }
@@ -2286,6 +2296,7 @@ public:
     void SendInitWorldStates(uint32 zoneId, uint32 areaId);
     void SendUpdateWorldState(uint32 variable, uint32 value) const;
     void SendDirectMessage(WorldPacket const* data) const;
+    void SendOnCancelExpectedVehicleRideAura() const;
     void SendBGWeekendWorldStates();
     void SendBattlefieldWorldStates();
 
@@ -2454,6 +2465,7 @@ public:
     void UpdateObjectVisibility(bool forced = true, bool fromUpdate = false) override;
     void UpdateVisibilityForPlayer(bool mapChange = false);
     void UpdateVisibilityOf(WorldObject* target);
+    void UpdateVisibilityOf(WorldObject* target, Acore::VisibilityUpdateBatch& batch, bool addPendingUpdate = false);
     void UpdateTriggerVisibility();
 
     template<class T>
@@ -2593,6 +2605,7 @@ public:
     void ConvertRune(uint8 index, RuneType newType);
     void ResyncRunes(uint8 count);
     void AddRunePower(uint8 index);
+    void SendInitialRunes();
     void InitRunes();
 
     void SendRespondInspectAchievements(Player* player) const;
@@ -2622,6 +2635,8 @@ public:
 
 private:
     [[nodiscard]] bool AnyVendorOptionAvailable(uint32 menuId, Creature const* creature) const;
+    bool UpdateHostileAreaState(AreaTableEntry const* area);
+    void UpdatePvPFlagState();
 public:
     [[nodiscard]] uint32 GetChampioningFaction() const { return m_ChampioningFaction; }
     void SetChampioningFaction(uint32 faction) { m_ChampioningFaction = faction; }
@@ -3065,6 +3080,7 @@ private:
     /*****************************************************************/
 
     PartyMemberAuraList _sentPartyAuras;
+    std::vector<uint64> _deletedEquipmentSets;
 
     /// Leaves only the highest known rank active, returns false if the client needs no learn packet
     bool UpdateActiveSpellRanks(uint32 spellId);
@@ -3160,10 +3176,19 @@ private:
 
     Optional<float> _farSightDistance = { };
 
+    struct DirtySettingState
+    {
+        uint64 DirtyGen = 0;
+        std::shared_ptr<std::atomic<uint64>> SavedGen;
+    };
+
     bool _wasOutdoor;
     bool _worldObjectUpdatePending = false;
+    uint64 _entryPointDirtyGen = 0;
+    std::shared_ptr<std::atomic<uint64>> _entryPointSavedGen;
 
     PlayerSettingMap m_charSettingsMap;
+    std::map<std::string, DirtySettingState> _dirtyCharSettings;
 
     Seconds m_creationTime;
 
