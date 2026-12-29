@@ -33,6 +33,8 @@
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "TC9Sidecar.h"
+#include "World.h"
+#include "WorldConfig.h"
 #include "WorldSession.h"
 #include <algorithm>
 
@@ -44,6 +46,17 @@ BossBoundaryData::~BossBoundaryData()
 {
     for (const_iterator it = begin(); it != end(); ++it)
         delete it->boundary;
+}
+
+InstanceScript::InstanceScript(Map* map) : instance(map), completedEncounters(0), _teamIdInInstance(TEAM_NEUTRAL)
+{
+}
+
+InstanceScript::~InstanceScript() = default;
+
+void InstanceScript::SetBossNumber(uint32 number)
+{
+    bosses.resize(number);
 }
 
 void InstanceScript::SaveToDB()
@@ -762,6 +775,11 @@ void InstanceScript::DoCastSpellOnNPCBot(Creature* bot, uint32 spell)
         botpet->CastSpell(botpet, spell, true);
 }
 //end npcbot
+
+bool InstanceScript::ServerAllowsTwoSideGroups()
+{
+    return sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GROUP);
+}
 
 void InstanceScript::DoCastSpellOnPlayer(Player* player, uint32 spell, bool includePets /*= false*/, bool includeControlled /*= false*/)
 {
