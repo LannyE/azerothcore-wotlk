@@ -26,6 +26,8 @@
 #include "Player.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
+#include "WorldConfig.h"
+#include "WorldSession.h"
 
 //npcbot
 #include "botconfig.h"
