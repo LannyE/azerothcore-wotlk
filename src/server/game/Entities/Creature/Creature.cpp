@@ -379,11 +379,13 @@ void Creature::RemoveFromWorld()
 
 void Creature::DisappearAndDie()
 {
-    DestroyForVisiblePlayers();
-    //SetVisibility(VISIBILITY_OFF);
-    //ObjectAccessor::UpdateObjectVisibility(this);
+    bool const onDeath = IsRemovedAsDead();
     if (IsAlive())
         setDeathState(DeathState::JustDied, true);
+
+    DestroyForVisiblePlayers(onDeath);
+    //SetVisibility(VISIBILITY_OFF);
+    //ObjectAccessor::UpdateObjectVisibility(this);
     RemoveCorpse(false, true);
 }
 
@@ -450,7 +452,7 @@ void Creature::RemoveCorpse(bool setSpawnTime, bool skipVisibility)
         setDeathState(DeathState::Dead);
         RemoveAllAuras();
         if (!skipVisibility) // pussywizard
-            DestroyForVisiblePlayers(); // pussywizard: previous UpdateObjectVisibility()
+            DestroyForVisiblePlayers(IsRemovedAsDead()); // pussywizard: previous UpdateObjectVisibility()
         loot.clear();
         uint32 respawnDelay = m_respawnDelay;
         if (IsAIEnabled)
@@ -2264,6 +2266,7 @@ void Creature::Respawn(bool force)
         if (IsAlive())
         {
             setDeathState(DeathState::JustDied);
+            DestroyForVisiblePlayers(false);
         }
         else if (getDeathState() != DeathState::Corpse)
         {
@@ -2271,7 +2274,7 @@ void Creature::Respawn(bool force)
         }
     }
 
-    ConditionList conditions = sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_CREATURE_RESPAWN, GetEntry());
+    ConditionList const& conditions = sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_CREATURE_RESPAWN, GetEntry());
 
     if (!sConditionMgr->IsObjectMeetToConditions(this, conditions) && !force)
     {
@@ -2425,7 +2428,10 @@ void Creature::ForcedDespawn(Milliseconds timeMSToDespawn, Seconds forceRespawnT
     bool const wasAlive = IsAlive();
 
     if (wasAlive)
+    {
         setDeathState(DeathState::JustDied, true);
+        DestroyForVisiblePlayers(false);
+    }
 
     // Xinef: Set new respawn time, ignore corpse decay time...
     // setDeathState(JustDied) folds m_corpseDelay into m_respawnTime, but a creature
@@ -2446,7 +2452,13 @@ void Creature::ForcedDespawn(Milliseconds timeMSToDespawn, Seconds forceRespawnT
 void Creature::DespawnOrUnsummon(Milliseconds msTimeToDespawn /*= 0ms*/, Seconds forcedRespawnTimer /*= 0s*/)
 {
     if (TempSummon* summon = this->ToTempSummon())
+    {
+        // its hits that wait for the spell batch land first (see ForcedUnsummonDelayEvent)
+        if (HasBatchedSpells() && msTimeToDespawn == 0ms)
+            msTimeToDespawn = 1ms;
+
         summon->UnSummon(msTimeToDespawn);
+    }
     else
         ForcedDespawn(msTimeToDespawn, forcedRespawnTimer);
 }
@@ -3782,7 +3794,7 @@ void Creature::UpdateMovementFlags()
     }
     else
     {
-        if (m_movementInfo.HasMovementFlag(MOVEMENTFLAG_CAN_FLY))
+        if (m_movementInfo.HasMovementFlag(MOVEMENTFLAG_CAN_FLY) || IsFlightEnabled())
             SetCanFly(false);
 
         if (IsLevitating())

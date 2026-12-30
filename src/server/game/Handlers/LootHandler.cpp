@@ -23,10 +23,10 @@
 #include "ItemRecovery.h"
 #include "LootItemStorage.h"
 #include "LootMgr.h"
+#include "Map.h"
 #include "Object.h"
 #include "ObjectAccessor.h"
 #include "ObjectDefines.h"
-#include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -56,6 +56,25 @@ bool IsWithinCorpseLootRange(Player const* player, Corpse const* corpse)
     // the spell uses the reach of the dead player, the corpse itself is smaller
     return player->IsWithinDistInMap(corpse, range + DEFAULT_COMBAT_REACH, true, true, false);
 }
+
+// Only closes the window, the loot stays as it is
+void CloseLootWindow(Player* player, ObjectGuid guid)
+{
+    player->SetLootGUID(ObjectGuid::Empty);
+    player->SendLootRelease(guid);
+    player->RemoveUnitFlag(UNIT_FLAG_LOOTING);
+}
+
+void ReleaseCreatureLootWindow(WorldSession* session, Player* player, Creature* creature, ObjectGuid guid)
+{
+    if (creature && creature->loot.HasLooter(player->GetGUID()))
+    {
+        session->DoLootRelease(guid);
+        return;
+    }
+
+    CloseLootWindow(player, guid);
+}
 } // namespace
 
 //npcbot
@@ -72,6 +91,9 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
     uint8 lootSlot = 0;
 
     recvData >> lootSlot;
+
+    if (!lguid)
+        return;
 
     // full CAIS restriction blocks item pickup from every loot source (GO/gather/item/corpse),
     // not just the creature-corpse window guarded in HandleLootOpcode
@@ -91,7 +113,7 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
         // not check distance for GO in case owned GO (fishing bobber case, for example) or Fishing hole GO
         if (!go || ((go->GetOwnerGUID() != _player->GetGUID() && go->GetGoType() != GAMEOBJECT_TYPE_FISHINGHOLE) && !go->IsWithinDistInMap(_player)))
         {
-            player->SendLootRelease(lguid);
+            DoLootRelease(lguid);
             return;
         }
 
@@ -103,7 +125,7 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
 
         if (!pItem)
         {
-            player->SendLootRelease(lguid);
+            DoLootRelease(lguid);
             return;
         }
 
@@ -114,7 +136,7 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
         Corpse* bones = ObjectAccessor::GetCorpse(*player, lguid);
         if (!bones || !IsWithinCorpseLootRange(player, bones))
         {
-            player->SendLootRelease(lguid);
+            CloseLootWindow(player, lguid);
             return;
         }
 
@@ -128,7 +150,7 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
         lootAllowed = lootAllowed && creature->loot.HasLooter(player->GetGUID());
         if (!lootAllowed || !creature->IsWithinDistInMap(_player, INTERACTION_DISTANCE))
         {
-            player->SendLootError(lguid, lootAllowed ? LOOT_ERROR_TOO_FAR : LOOT_ERROR_DIDNT_KILL);
+            ReleaseCreatureLootWindow(this, player, creature, lguid);
             return;
         }
 
@@ -170,6 +192,7 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
         return;
 
     Loot* loot = nullptr;
+    WorldObject* lootSource = nullptr;
     bool shareMoney = true;
 
     switch (guid.GetHigh())
@@ -178,11 +201,15 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
             {
                 GameObject* go = GetPlayer()->GetMap()->GetGameObject(guid);
 
-                // do not check distance for GO if player is the owner of it (ex. fishing bobber)
-                if (go && ((go->GetOwnerGUID() == player->GetGUID() || go->IsWithinDistInMap(player))))
+                // do not check distance for GO if player is the owner of it (ex. fishing bobber) or Fishing hole GO
+                if (go && ((go->GetOwnerGUID() == player->GetGUID() ||
+                    go->GetGoType() == GAMEOBJECT_TYPE_FISHINGHOLE || go->IsWithinDistInMap(player))))
                 {
                     loot = &go->loot;
+                    lootSource = go;
                 }
+                else
+                    DoLootRelease(guid);
 
                 break;
             }
@@ -195,6 +222,8 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                     loot = &bones->loot;
                     shareMoney = false;
                 }
+                else
+                    CloseLootWindow(player, guid);
 
                 break;
             }
@@ -205,6 +234,9 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                     loot = &item->loot;
                     shareMoney = false;
                 }
+                else
+                    DoLootRelease(guid);
+
                 break;
             }
         case HighGuid::Unit:
@@ -216,11 +248,13 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                 if (lootAllowed && creature->IsWithinDistInMap(player, INTERACTION_DISTANCE))
                 {
                     loot = &creature->loot;
+                    lootSource = creature;
                     if (creature->IsAlive())
                         shareMoney = false;
                 }
                 else
-                    player->SendLootError(guid, lootAllowed ? LOOT_ERROR_TOO_FAR : LOOT_ERROR_DIDNT_KILL);
+                    ReleaseCreatureLootWindow(this, player, creature, guid);
+
                 break;
             }
         default:
@@ -238,31 +272,31 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
             return;
         }
 
-        sScriptMgr->OnPlayerBeforeLootMoney(player, loot);
-        loot->NotifyMoneyRemoved();
         //npcbot
-        if (shareMoney && BotCfg::GetNpcBotMoneyShareEnabled())
+        bool const botMoneyShare = shareMoney && BotCfg::GetNpcBotMoneyShareEnabled();
+        //end npcbot
+        Group* group = shareMoney ? player->GetGroup() : nullptr;
+        std::vector<Player*> playersNear;
+        //npcbot
+        uint32 bots_count = 0;
+        if (botMoneyShare)
         {
-            const float reward_dist_sq = std::pow(sWorld->getFloatConfig(CONFIG_GROUP_XP_DISTANCE), 2.f);
+            float const reward_dist_sq = std::pow(sWorld->getFloatConfig(CONFIG_GROUP_XP_DISTANCE), 2.f);
             std::vector<Player*> playersAll;
-            Group* group = player->GetGroup();
             if (group)
             {
                 playersAll.reserve(group->GetMembersCount());
                 for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
-                {
                     if (Player* member = itr->GetSource())
                         if (member->IsInMap(player))
                             playersAll.push_back(member);
-                }
             }
             else
                 playersAll.push_back(player);
-            std::vector<Player*> playersNear;
-            uint32 bots_count = 0;
+
             for (Player* member : playersAll)
             {
-                if (player->IsAtGroupRewardDistance(member))
+                if (lootSource ? member->IsAtLootRewardDistance(lootSource) : player->IsAtGroupRewardDistance(member))
                     playersNear.push_back(member);
 
                 if (!member->HaveBot())
@@ -272,53 +306,58 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                 for (auto const& kv : *botMap)
                 {
                     Creature const* bot = kv.second;
-                    if (bot && bot->IsAlive() && bot->IsInMap(player) && (!BotCfg::GetNpcBotMoneyShareGroupOnly() || (group && group->IsMember(kv.first))) &&
+                    if (bot && bot->IsAlive() && bot->IsInMap(player) &&
+                        (!BotCfg::GetNpcBotMoneyShareGroupOnly() || (group && group->IsMember(kv.first))) &&
                         (member->GetMap()->IsDungeon() || player->GetExactDistSq(bot) <= reward_dist_sq))
                         ++bots_count;
                 }
             }
 
-            uint32 sharers_count = uint32(playersNear.size()) + bots_count;
-            uint32 goldPerPlayer = uint32(loot->gold / sharers_count);
-
-            for (std::vector<Player*>::const_iterator i = playersNear.begin(); i != playersNear.end(); ++i)
+            if (playersNear.empty())
             {
-                (*i)->ModifyMoney(goldPerPlayer);
-                (*i)->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, goldPerPlayer);
-
-                WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
-                data << uint32(goldPerPlayer);
-                data << uint8(sharers_count <= 1); // Controls the text displayed in chat. 0 is "Your share is..." and 1 is "You loot..."
-                (*i)->SendDirectMessage(&data);
+                DoLootRelease(guid);
+                return;
             }
         }
         else
         //end npcbot
-        if (shareMoney && player->GetGroup())      //item, pickpocket and players can be looted only single player
+        if (group)
         {
-            Group* group = player->GetGroup();
-
-            std::vector<Player*> playersNear;
             for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
             {
                 Player* member = itr->GetSource();
                 if (!member)
                     continue;
 
-                if (player->IsAtLootRewardDistance(member))
+                if (member->IsAtLootRewardDistance(lootSource))
                     playersNear.push_back(member);
             }
 
-            uint32 goldPerPlayer = uint32((loot->gold) / (playersNear.size()));
+            if (playersNear.empty())
+            {
+                DoLootRelease(guid);
+                return;
+            }
+        }
 
-            for (std::vector<Player*>::const_iterator i = playersNear.begin(); i != playersNear.end(); ++i)
+        uint32 const originalGold = loot->gold;
+        sScriptMgr->OnPlayerBeforeLootMoney(player, loot);
+
+        bool anyPaid = false;
+        bool anyCapFailed = false;
+        if (group || botMoneyShare)      //item, pickpocket and players can be looted only single player
+        {
+            uint32 const sharersCount = uint32(playersNear.size()) + bots_count;
+            uint32 goldPerPlayer = uint32((loot->gold) / sharersCount);
+
+            for (Player* member : playersNear)
             {
                 uint32 finalGold = goldPerPlayer;
 
-                if ((*i)->HasPlayerFlag(PLAYER_FLAGS_NO_PLAY_TIME))
+                if (member->HasPlayerFlag(PLAYER_FLAGS_NO_PLAY_TIME))
                     continue;
 
-                if ((*i)->HasPlayerFlag(PLAYER_FLAGS_PARTIAL_PLAY_TIME))
+                if (member->HasPlayerFlag(PLAYER_FLAGS_PARTIAL_PLAY_TIME))
                 {
                     finalGold /= 2;
 
@@ -327,14 +366,23 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                         continue;
                 }
 
-                (*i)->ModifyMoney(finalGold);
-                (*i)->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
+                if (!member->ModifyMoney(finalGold))
+                {
+                    anyCapFailed = true;
+                    continue;
+                }
+
+                anyPaid = true;
+                member->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
 
                 WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
                 data << uint32(finalGold);
-                data << uint8(playersNear.size() > 1 ? 0 : 1);     // Controls the text displayed in chat. 0 is "Your share is..." and 1 is "You loot..."
-                (*i)->SendDirectMessage(&data);
+                data << uint8(sharersCount > 1 ? 0 : 1); // 0 is "Your share is...", 1 is "You loot..."
+                member->SendDirectMessage(&data);
             }
+
+            if (!group && !anyCapFailed)
+                sScriptMgr->OnPlayerAfterCreatureLootMoney(player);
         }
         else
         {
@@ -349,20 +397,34 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                 award = finalGold != 0;
             }
 
-            // fire the hook regardless of the CAIS reduction, matching OnLootMoney below
-            sScriptMgr->OnPlayerAfterCreatureLootMoney(player);
-
             if (award)
             {
-                player->ModifyMoney(finalGold);
-                player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
+                if (player->ModifyMoney(finalGold))
+                {
+                    anyPaid = true;
+                    player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
 
-                WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
-                data << uint32(finalGold);
-                data << uint8(1);   // "You loot..."
-                SendPacket(&data);
+                    WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
+                    data << uint32(finalGold);
+                    data << uint8(1);   // "You loot..."
+                    SendPacket(&data);
+                }
+                else
+                    anyCapFailed = true;
             }
+
+            // fire the hook regardless of the CAIS reduction, matching OnLootMoney below
+            if (!anyCapFailed)
+                sScriptMgr->OnPlayerAfterCreatureLootMoney(player);
         }
+
+        if (!anyPaid && anyCapFailed)
+        {
+            loot->gold = originalGold;
+            return;
+        }
+
+        loot->NotifyMoneyRemoved();
 
         // reports the amount that dropped, not the CAIS-reduced amount actually awarded;
         // a script that grants money from this hook bypasses the play time restriction
@@ -470,6 +532,9 @@ void WorldSession::DoLootRelease(ObjectGuid lguid)
         // not check distance for GO in case owned GO (fishing bobber case, for example) or Fishing hole GO
         if (!go || ((go->GetOwnerGUID() != _player->GetGUID() && go->GetGoType() != GAMEOBJECT_TYPE_FISHINGHOLE) && !go->IsWithinDistInMap(_player)))
         {
+            if (go)
+                go->loot.RemoveLooter(player->GetGUID());
+
             return;
         }
 
@@ -504,7 +569,7 @@ void WorldSession::DoLootRelease(ObjectGuid lguid)
                 if (go->GetGoType() == GAMEOBJECT_TYPE_CHEST && go->GetGOInfo()->chest.eventId)
                 {
                     LOG_DEBUG("spells.aura", "Chest ScriptStart id {} for GO {}", go->GetGOInfo()->chest.eventId, go->GetSpawnId());
-                    player->GetMap()->ScriptsStart(sEventScripts, go->GetGOInfo()->chest.eventId, player, go);
+                    player->GetMap()->TriggerEvent(go->GetGOInfo()->chest.eventId, player, go);
                 }
             }
 
@@ -582,7 +647,12 @@ void WorldSession::DoLootRelease(ObjectGuid lguid)
 
         bool lootAllowed = creature && creature->IsAlive() == (player->IsClass(CLASS_ROGUE, CLASS_CONTEXT_ABILITY) && creature->loot.loot_type == LOOT_PICKPOCKETING);
         if (!lootAllowed || !creature->IsWithinDistInMap(_player, INTERACTION_DISTANCE))
+        {
+            if (creature)
+                creature->loot.RemoveLooter(player->GetGUID());
+
             return;
+        }
 
         loot = &creature->loot;
         if (loot->loot_type == LOOT_CORPSE)

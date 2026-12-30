@@ -614,7 +614,7 @@ public:
             worker(kvPair.second);
     }
 
-    void DestroyForVisiblePlayers();
+    void DestroyForVisiblePlayers(bool onDeath = false);
 
     void SendObjectDeSpawnAnim(ObjectGuid guid);
 
