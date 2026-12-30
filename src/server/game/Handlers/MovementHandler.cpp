@@ -77,6 +77,19 @@ namespace
 
         return transport->GetExactDist(&moverPos) <= radius + TRANSPORT_BOARD_TOLERANCE;
     }
+
+    // A player's own speed ack without usable movement data (the player moves a vehicle, or a spline moves the player):
+    // nearby players only get the speed the server has set
+    void RelayOwnSpeedWithoutMovement(Player* player, UnitMoveType moveType)
+    {
+        if (!player->HasBroadcastRecipients(player))
+            return;
+
+        WorldPacket data(SetSpeed2Opc_table[moveType][static_cast<size_t>(SpeedOpcodeIndex::NPC)], 12);
+        data << player->GetPackGUID();
+        data << player->GetSpeed(moveType);
+        player->SendMessageToSet(&data, player);
+    }
 }
 
 void WorldSession::HandleMoveWorldportAckOpcode(WorldPacket& /*recvData*/)
@@ -294,6 +307,10 @@ void WorldSession::HandleMoveWorldportAck()
     }
     newMap->LoadGrid(GetPlayer()->GetPositionX(), GetPlayer()->GetPositionY());
 
+    // Another copy of the same zone: UpdateZone has to send the world states of the new map
+    if (GetPlayer()->m_zoneUpdateId == GetPlayer()->GetZoneId())
+        GetPlayer()->m_zoneUpdateId = uint32(-1);
+
     GetPlayer()->SendInitialPacketsAfterAddToMap();
 
     // flight fast teleport case
@@ -336,7 +353,7 @@ void WorldSession::HandleMoveWorldportAck()
     bool allowMount = !mEntry->IsDungeon() || mEntry->IsBattlegroundOrArena();
     if (mInstance)
     {
-        Difficulty diff = GetPlayer()->GetDifficulty(mEntry->IsRaid());
+        Difficulty diff = newMap->GetDifficulty();
         if (MapDifficulty const* mapDiff = GetMapDifficultyData(mEntry->MapID, diff))
             if (mapDiff->resetTime)
                 if (time_t timeReset = sInstanceSaveMgr->GetResetTimeFor(mEntry->MapID, diff))
@@ -1026,6 +1043,10 @@ void WorldSession::HandleForceSpeedChangeAck(WorldPacket& recvData)
     if (!isMoverValid)
     {
         recvData.rfinish(); // prevent warnings spam
+
+        if (speedChangePending)
+            RelayOwnSpeedWithoutMovement(_player, move_type);
+
         return;
     }
 
@@ -1038,8 +1059,13 @@ void WorldSession::HandleForceSpeedChangeAck(WorldPacket& recvData)
 
         // The speed check below does not run for an ignored ack: relay the speed the server set, not the echo
         if (!isSelf || speedChangePending)
-            RelayAckDuringTeleport(plrMover, speedOpcodes[static_cast<size_t>(SpeedOpcodeIndex::ACK_RESPONSE)],
-                movementInfo, 0, mover->GetSpeed(move_type));
+        {
+            if (plrMover && plrMover->IsAwaitingTeleportAck())
+                RelayAckDuringTeleport(plrMover, speedOpcodes[static_cast<size_t>(SpeedOpcodeIndex::ACK_RESPONSE)],
+                    movementInfo, 0, mover->GetSpeed(move_type));
+            else if (speedChangePending)
+                RelayOwnSpeedWithoutMovement(_player, move_type);
+        }
 
         return;
     }
@@ -1155,11 +1181,7 @@ void WorldSession::HandleMoveKnockBackAck(WorldPacket& recvData)
     }
 
     if (plrMover)
-    {
         plrMover->SetCanTeleport(true);
-        if (plrMover->IsFreeFlying())
-            plrMover->SetCanFly(true);
-    }
 
     if (mover->HasBroadcastRecipients(_player))
     {
@@ -1173,6 +1195,10 @@ void WorldSession::HandleMoveKnockBackAck(WorldPacket& recvData)
 
         mover->SendMessageToSet(&data, _player);
     }
+
+    // The client can't fly any more after a knockback until the server allows it again
+    if (mover->HasFlyAura() || mover->HasIncreaseMountedFlightSpeedAura() || (!plrMover && mover->IsFlightEnabled()))
+        mover->SetCanFly(true);
 }
 
 void WorldSession::HandleSummonResponseOpcode(WorldPacket& recvData)

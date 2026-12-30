@@ -915,6 +915,7 @@ SpellInfo::SpellInfo(SpellEntry const* spellEntry)
         Effects[i] = SpellEffectInfo(spellEntry, this, i);
 
     ChainEntry = nullptr;
+    _procEntry = nullptr;
     ExplicitTargetMask = 0;
 
     // Mine
@@ -923,6 +924,8 @@ SpellInfo::SpellInfo(SpellEntry const* spellEntry)
     _isCritCapable = false;
     _requireCooldownInfo = false;
     _hasSpellGroup = false;
+    _spellSpecific = SPELL_SPECIFIC_NORMAL;
+    _auraState = AURA_STATE_NONE;
     JumpDistance = 0.0f;
 }
 
@@ -1789,7 +1792,7 @@ SpellCastResult SpellInfo::CheckTarget(WorldObject const* caster, WorldObject co
         Unit const* assistingUnit = originalCaster ? originalCaster : unitCaster;
         if (unitCaster && unitCaster != unitTarget && !HasAura(SPELL_AURA_CONTROL_VEHICLE))
             if (Player const* targetPlayerOwner = unitTarget->GetAffectingPlayer())
-                if (targetPlayerOwner->duel)
+                if (targetPlayerOwner->duel && targetPlayerOwner->duel->State == DUEL_STATE_IN_PROGRESS)
                     if (Player const* casterPlayerOwner = assistingUnit->GetAffectingPlayer())
                         if (casterPlayerOwner != targetPlayerOwner
                                 && !unitCaster->IsValidAttackTarget(unitTarget, this))

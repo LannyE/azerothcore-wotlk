@@ -2069,7 +2069,7 @@ void GameObject::Use(Unit* user)
                     if (info->goober.eventId)
                     {
                         LOG_DEBUG("maps.script", "Goober ScriptStart id {} for GO entry {} (spawnId {}).", info->goober.eventId, GetEntry(), m_spawnId);
-                        GetMap()->ScriptsStart(sEventScripts, info->goober.eventId, player, this);
+                        GetMap()->TriggerEvent(info->goober.eventId, player, this);
                         EventInform(info->goober.eventId);
                     }
 
@@ -2143,7 +2143,7 @@ void GameObject::Use(Unit* user)
 
                 if (info->camera.eventID)
                 {
-                    GetMap()->ScriptsStart(sEventScripts, info->camera.eventID, player, this);
+                    GetMap()->TriggerEvent(info->camera.eventID, player, this);
                     EventInform(info->camera.eventID);
                 }
 
@@ -2810,6 +2810,7 @@ void GameObject::SetDestructibleState(GameObjectDestructibleState state, Player*
             break;
         case GO_DESTRUCTIBLE_DAMAGED:
             {
+                GetMap()->TriggerEvent(m_goInfo->building.damagedEvent, eventInvoker, this);
                 EventInform(m_goInfo->building.damagedEvent);
 
                 sScriptMgr->OnGameObjectDamaged(this, eventInvoker);
@@ -2842,6 +2843,7 @@ void GameObject::SetDestructibleState(GameObjectDestructibleState state, Player*
             {
                 sScriptMgr->OnGameObjectDestroyed(this, eventInvoker);
 
+                GetMap()->TriggerEvent(m_goInfo->building.destroyedEvent, eventInvoker, this);
                 EventInform(m_goInfo->building.destroyedEvent);
 
                 if (BattlegroundMap* bgMap = GetMap()->ToBattlegroundMap())
@@ -2872,6 +2874,7 @@ void GameObject::SetDestructibleState(GameObjectDestructibleState state, Player*
             }
         case GO_DESTRUCTIBLE_REBUILDING:
             {
+                GetMap()->TriggerEvent(m_goInfo->building.rebuildingEvent, eventInvoker, this);
                 EventInform(m_goInfo->building.rebuildingEvent);
                 RemoveGameObjectFlag(GO_FLAG_DAMAGED | GO_FLAG_DESTROYED);
 
@@ -3155,6 +3158,11 @@ void GameObject::SetLootRecipient(Map* map)
 
 bool GameObject::IsLootAllowedFor(Player const* player) const
 {
+    if (player->HasPendingBind())
+    {
+        return false;
+    }
+
     if (!m_lootRecipient && !m_lootRecipientGroup)
     {
         return true;
@@ -3163,11 +3171,6 @@ bool GameObject::IsLootAllowedFor(Player const* player) const
     if (player->GetGUID() == m_lootRecipient)
     {
         return true;
-    }
-
-    if (player->HasPendingBind())
-    {
-        return false;
     }
 
     // if we dont have a group we arent the recipient
