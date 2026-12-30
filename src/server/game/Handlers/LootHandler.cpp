@@ -272,16 +272,15 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
             return;
         }
 
+        uint32 const originalGold = loot->gold;
+        bool anyPaid = false;
+        bool anyCapFailed = false;
+
         //npcbot
-        bool const botMoneyShare = shareMoney && BotCfg::GetNpcBotMoneyShareEnabled();
-        //end npcbot
-        Group* group = shareMoney ? player->GetGroup() : nullptr;
-        std::vector<Player*> playersNear;
-        //npcbot
-        uint32 bots_count = 0;
-        if (botMoneyShare)
+        if (shareMoney && BotCfg::GetNpcBotMoneyShareEnabled())
         {
             float const reward_dist_sq = std::pow(sWorld->getFloatConfig(CONFIG_GROUP_XP_DISTANCE), 2.f);
+            Group* group = player->GetGroup();
             std::vector<Player*> playersAll;
             if (group)
             {
@@ -294,6 +293,8 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
             else
                 playersAll.push_back(player);
 
+            std::vector<Player*> playersNear;
+            uint32 bots_count = 0;
             for (Player* member : playersAll)
             {
                 if (lootSource ? member->IsAtLootRewardDistance(lootSource) : player->IsAtGroupRewardDistance(member))
@@ -318,37 +319,11 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                 DoLootRelease(guid);
                 return;
             }
-        }
-        else
-        //end npcbot
-        if (group)
-        {
-            for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
-            {
-                Player* member = itr->GetSource();
-                if (!member)
-                    continue;
 
-                if (member->IsAtLootRewardDistance(lootSource))
-                    playersNear.push_back(member);
-            }
+            sScriptMgr->OnPlayerBeforeLootMoney(player, loot);
 
-            if (playersNear.empty())
-            {
-                DoLootRelease(guid);
-                return;
-            }
-        }
-
-        uint32 const originalGold = loot->gold;
-        sScriptMgr->OnPlayerBeforeLootMoney(player, loot);
-
-        bool anyPaid = false;
-        bool anyCapFailed = false;
-        if (group || botMoneyShare)      //item, pickpocket and players can be looted only single player
-        {
-            uint32 const sharersCount = uint32(playersNear.size()) + bots_count;
-            uint32 goldPerPlayer = uint32((loot->gold) / sharersCount);
+            uint32 const sharers_count = uint32(playersNear.size()) + bots_count;
+            uint32 const goldPerPlayer = uint32(loot->gold / sharers_count);
 
             for (Player* member : playersNear)
             {
@@ -360,8 +335,6 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
                 if (member->HasPlayerFlag(PLAYER_FLAGS_PARTIAL_PLAY_TIME))
                 {
                     finalGold /= 2;
-
-                    // a halved share that rounds down to nothing is not worth announcing
                     if (!finalGold)
                         continue;
                 }
@@ -377,7 +350,7 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
 
                 WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
                 data << uint32(finalGold);
-                data << uint8(sharersCount > 1 ? 0 : 1); // 0 is "Your share is...", 1 is "You loot..."
+                data << uint8(sharers_count <= 1); // 0 is "Your share is...", 1 is "You loot..."
                 member->SendDirectMessage(&data);
             }
 
@@ -386,37 +359,101 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
         }
         else
         {
-            uint32 finalGold = loot->gold;
-            bool award = true; // full restriction already returned above
-
-            if (player->HasPlayerFlag(PLAYER_FLAGS_PARTIAL_PLAY_TIME))
+        //end npcbot
+            Group* group = shareMoney ? player->GetGroup() : nullptr;
+            std::vector<Player*> playersNear;
+            if (group)
             {
-                finalGold /= 2;
+                for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+                {
+                    Player* member = itr->GetSource();
+                    if (!member)
+                        continue;
 
-                // a halved amount that rounds down to nothing is not worth announcing
-                award = finalGold != 0;
+                    if (member->IsAtLootRewardDistance(lootSource))
+                        playersNear.push_back(member);
+                }
+
+                if (playersNear.empty())
+                {
+                    DoLootRelease(guid);
+                    return;
+                }
             }
 
-            if (award)
+            sScriptMgr->OnPlayerBeforeLootMoney(player, loot);
+
+            if (group)      //item, pickpocket and players can be looted only single player
             {
-                if (player->ModifyMoney(finalGold))
+                uint32 goldPerPlayer = uint32((loot->gold) / (playersNear.size()));
+
+                for (Player* member : playersNear)
                 {
+                    uint32 finalGold = goldPerPlayer;
+
+                    if (member->HasPlayerFlag(PLAYER_FLAGS_NO_PLAY_TIME))
+                        continue;
+
+                    if (member->HasPlayerFlag(PLAYER_FLAGS_PARTIAL_PLAY_TIME))
+                    {
+                        finalGold /= 2;
+
+                        // a halved share that rounds down to nothing is not worth announcing
+                        if (!finalGold)
+                            continue;
+                    }
+
+                    if (!member->ModifyMoney(finalGold))
+                    {
+                        anyCapFailed = true;
+                        continue;
+                    }
+
                     anyPaid = true;
-                    player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
+                    member->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
 
                     WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
                     data << uint32(finalGold);
-                    data << uint8(1);   // "You loot..."
-                    SendPacket(&data);
+                    data << uint8(playersNear.size() > 1 ? 0 : 1); // 0 is "Your share is...", 1 is "You loot..."
+                    member->SendDirectMessage(&data);
                 }
-                else
-                    anyCapFailed = true;
             }
+            else
+            {
+                uint32 finalGold = loot->gold;
+                bool award = true; // full restriction already returned above
 
-            // fire the hook regardless of the CAIS reduction, matching OnLootMoney below
-            if (!anyCapFailed)
-                sScriptMgr->OnPlayerAfterCreatureLootMoney(player);
+                if (player->HasPlayerFlag(PLAYER_FLAGS_PARTIAL_PLAY_TIME))
+                {
+                    finalGold /= 2;
+
+                    // a halved amount that rounds down to nothing is not worth announcing
+                    award = finalGold != 0;
+                }
+
+                if (award)
+                {
+                    if (player->ModifyMoney(finalGold))
+                    {
+                        anyPaid = true;
+                        player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_LOOT_MONEY, finalGold);
+
+                        WorldPacket data(SMSG_LOOT_MONEY_NOTIFY, 4 + 1);
+                        data << uint32(finalGold);
+                        data << uint8(1);   // "You loot..."
+                        SendPacket(&data);
+                    }
+                    else
+                        anyCapFailed = true;
+                }
+
+                // fire the hook regardless of the CAIS reduction, matching OnLootMoney below
+                if (!anyCapFailed)
+                    sScriptMgr->OnPlayerAfterCreatureLootMoney(player);
+            }
+        //npcbot
         }
+        //end npcbot
 
         if (!anyPaid && anyCapFailed)
         {

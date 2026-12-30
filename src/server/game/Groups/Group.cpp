@@ -2653,23 +2653,6 @@ Player* Group::ChangeMemberSubGroup(member_witerator slot, uint8 group, Characte
             CharacterDatabase.ExecuteOrAppend(trans, stmt);
         //npcbot
         }
-        else if (slot->guid.IsCreature())
-        {
-            Creature const* cbot = BotDataMgr::FindBot(slot->guid.GetEntry());
-            if (!cbot || !cbot->IsSummon())
-            {
-                CharacterDatabasePreparedStatement* stmt =
-                    CharacterDatabase.GetPreparedStatement(CHAR_REP_NPCBOT_GROUP_MEMBER);
-
-                stmt->SetData(0, GetGUID().GetCounter());
-                stmt->SetData(1, slot->guid.GetEntry());
-                stmt->SetData(2, slot->flags);
-                stmt->SetData(3, slot->group);
-                stmt->SetData(4, slot->roles);
-
-                CharacterDatabase.ExecuteOrAppend(trans, stmt);
-            }
-        }
         //end npcbot
     }
 
