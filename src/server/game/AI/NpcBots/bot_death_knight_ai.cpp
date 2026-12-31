@@ -12,6 +12,7 @@
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -376,7 +377,7 @@ public:
                     for (GroupReference const* itr = gr->GetFirstMember(); itr != nullptr; itr = itr->next())
                     {
                         Player* player = itr->GetSource();
-                        if (!player || player == master || player->IsBeingTeleported() ||
+                        if (!player || player == master || player->GetMovementMgr().IsBeingTeleported() ||
                             me->GetMap() != player->FindMap())
                             continue;
 

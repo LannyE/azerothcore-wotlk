@@ -41,6 +41,7 @@
 #include "MotionMaster.h"
 #include "ObjectMgr.h"
 #include "PathGenerator.h"
+#include "PlayerMovementMgr.h"
 #include "PointMovementGenerator.h"
 #include "RaceMgr.h"
 #include "ScriptedGossip.h"
@@ -1688,7 +1689,7 @@ void bot_ai::CureGroup(uint32 cureSpell, uint32 diff)
         {
             Player* tPlayer = itr->GetSource();
             if (!tPlayer || (!tPlayer->IsAlive() && !tPlayer->HaveBot())) continue;
-            if (!tPlayer->IsInWorld() || tPlayer->IsBeingTeleported()) continue;
+            if (!tPlayer->IsInWorld() || tPlayer->GetMovementMgr().IsBeingTeleported()) continue;
             if (me->GetMap() != tPlayer->FindMap()) continue;
             if (!Bots && tPlayer->HaveBot())
                 Bots = true;
@@ -1700,7 +1701,7 @@ void bot_ai::CureGroup(uint32 cureSpell, uint32 diff)
         {
             Player* tPlayer = itr->GetSource();
             if (tPlayer == nullptr) continue;
-            if (!tPlayer->IsInWorld() || tPlayer->IsBeingTeleported()) continue;
+            if (!tPlayer->IsInWorld() || tPlayer->GetMovementMgr().IsBeingTeleported()) continue;
             if (me->GetMap() != tPlayer->FindMap()) continue;
 
             if (tPlayer->HaveBot())
@@ -4375,7 +4376,7 @@ std::pair<Unit*, Unit*> bot_ai::_getTargets(bool byspell, bool ranged, bool &res
             for (GroupReference const* ref = gr->GetFirstMember(); ref != nullptr; ref = ref->next())
             {
                 Player const* pl = ref->GetSource();
-                if (!pl || !pl->IsInWorld() || pl->IsBeingTeleported()) continue;
+                if (!pl || !pl->IsInWorld() || pl->GetMovementMgr().IsBeingTeleported()) continue;
                 if (me->GetMap() != pl->FindMap() || !pl->InSamePhase(me)) continue;
                 if (IsTank() && IsTank(pl)) continue;
                 u = pl->GetVictim();

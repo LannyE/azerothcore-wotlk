@@ -26,6 +26,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "RaceMgr.h"
 #include "RBAC.h"
 #include "ScriptMgr.h"
@@ -1514,7 +1515,7 @@ public:
             return false;
         }
 
-        player->TeleportTo(WorldLocation(wp->GetMapId(), *wp), TELE_TO_GM_MODE);
+        player->GetMovementMgr().TeleportTo(WorldLocation(wp->GetMapId(), *wp), TELE_TO_GM_MODE);
 
         return true;
     }
@@ -2746,12 +2747,12 @@ public:
             player->CleanupAfterTaxiFlight();
         }
         else
-            player->SaveRecallPosition(); // save only in non-flight case
+            player->GetMovementMgr().SaveRecallPosition(); // save only in non-flight case
 
         WorldLocation wloc = *bot;
         wloc.m_positionZ += 1.5f;
 
-        player->TeleportTo(wloc, TELE_TO_GM_MODE);
+        player->GetMovementMgr().TeleportTo(wloc, TELE_TO_GM_MODE);
         return true;
     }
 

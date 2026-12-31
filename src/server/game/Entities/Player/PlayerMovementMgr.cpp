@@ -51,6 +51,10 @@
 #include "WorldSession.h"
 #include <algorithm>
 
+//npcbot
+#include "botmgr.h"
+//end npcbot
+
 static constexpr float   FALL_DMG_EQU_SLOPE         = 0.018f;
 static constexpr float   FALL_DMG_EQU_INTERCEPT     = -0.2426f;
 static constexpr float   MIN_FALL_DMG_DIST          = 13.48f;       // Minimum fall distance that deals damage
@@ -286,6 +290,11 @@ bool PlayerMovementMgr::TeleportTo(uint32 mapid, float x, float y, float z, floa
             // remove pet on map change
             if (pet)
                 _player.UnsummonPetTemporaryIfAny();
+
+            //bot: teleport npcbots
+            if (_player.HaveBot())
+                _player.GetBotMgr()->OnTeleportFar(mapid, x, y, z, orientation);
+            //end bot
 
             // remove all dyn objects
             _player.RemoveAllDynObjects();

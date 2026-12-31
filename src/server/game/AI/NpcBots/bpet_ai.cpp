@@ -8,6 +8,7 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectMgr.h"
+#include "PlayerMovementMgr.h"
 #include "PointMovementGenerator.h"
 #include "SpellAuraEffects.h"
 #include "Transport.h"
@@ -299,7 +300,7 @@ void bot_pet_ai::CureGroup(uint32 cureSpell, uint32 diff)
         {
             Player* tPlayer = itr->GetSource();
             if (!tPlayer || (!tPlayer->IsAlive() && !tPlayer->HaveBot())) continue;
-            if (!tPlayer->IsInWorld() || tPlayer->IsBeingTeleported()) continue;
+            if (!tPlayer->IsInWorld() || tPlayer->GetMovementMgr().IsBeingTeleported()) continue;
             if (me->GetMap() != tPlayer->FindMap()) continue;
             if (!Bots && tPlayer->HaveBot())
                 Bots = true;
@@ -311,7 +312,7 @@ void bot_pet_ai::CureGroup(uint32 cureSpell, uint32 diff)
         {
             Player* tPlayer = itr->GetSource();
             if (tPlayer == nullptr) continue;
-            if (!tPlayer->IsInWorld() || tPlayer->IsBeingTeleported()) continue;
+            if (!tPlayer->IsInWorld() || tPlayer->GetMovementMgr().IsBeingTeleported()) continue;
             if (me->GetMap() != tPlayer->FindMap()) continue;
 
             if (tPlayer->HaveBot())
