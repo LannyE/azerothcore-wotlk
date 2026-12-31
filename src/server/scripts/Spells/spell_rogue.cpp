@@ -20,6 +20,7 @@
 #include "DBCStores.h"
 #include "GridNotifiers.h"
 #include "ObjectAccessor.h"
+#include "PlayerMovementMgr.h"
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
 #include "SpellMgr.h"
@@ -375,7 +376,7 @@ class spell_rog_killing_spree_aura : public AuraScript
                     {
                     //end npcbot
                 // xinef: ensure fast coordinates switch, dont wait for client to send opcode
-                WorldLocation const& dest = GetTarget()->ToPlayer()->GetTeleportDest();
+                WorldLocation const& dest = GetTarget()->ToPlayer()->GetMovementMgr().GetTeleportDest();
                 GetTarget()->ToPlayer()->UpdatePosition(dest, true);
                     //npcbot
                     }
