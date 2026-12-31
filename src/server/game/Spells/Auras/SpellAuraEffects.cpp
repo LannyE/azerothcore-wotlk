@@ -35,6 +35,7 @@
 #include "OutdoorPvPMgr.h"
 #include "Pet.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "ReputationMgr.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
@@ -2221,7 +2222,7 @@ void AuraEffect::HandleAuraModShapeshift(AuraApplication const* aurApp, uint8 mo
                 {
                     if (Player* player = target->ToPlayer())
                     {
-                        player->SetCanTeleport(true);
+                        player->GetMovementMgr().SetCanTeleport(true);
                     }
                     // remove movement affects
                     target->RemoveAurasByShapeShift();
@@ -3677,7 +3678,7 @@ void AuraEffect::HandleAuraFeatherFall(AuraApplication const* aurApp, uint8 mode
 
     // start fall from current height
     if (!apply && target->IsPlayer())
-        target->ToPlayer()->SetFallInformation(GameTime::GetGameTime().count(), target->GetPositionZ());
+        target->ToPlayer()->GetMovementMgr().SetFallInformation(GameTime::GetGameTime().count(), target->GetPositionZ());
 }
 
 void AuraEffect::HandleAuraHover(AuraApplication const* aurApp, uint8 mode, bool apply) const
@@ -6794,9 +6795,15 @@ void AuraEffect::HandlePeriodicHealthLeechAuraTick(Unit* target, Unit* caster) c
 
     LOG_DEBUG("spells.aura.effect", "PeriodicTick: {} health leech of {} for {} dmg inflicted by {} abs is {}",
                     GetCasterGUID().ToString(), target->GetGUID().ToString(), damage, GetId(), absorb);
-    if (caster)
-        caster->SendSpellNonMeleeDamageLog(target, GetSpellInfo(), damage, GetSpellInfo()->GetSchoolMask(), absorb,
-            resist, true, 0, crit);
+    SpellNonMeleeDamage log(caster, target, GetSpellInfo(), GetSpellInfo()->GetSchoolMask());
+    log.damage = damage;
+    log.absorb = absorb;
+    log.resist = resist;
+    log.periodicLog = true;
+    if (crit)
+        log.HitInfo |= SPELL_HIT_TYPE_CRIT;
+
+    Unit::SendSpellNonMeleeDamageLog(&log, caster ? caster->GetGUID() : GetCasterGUID());
 
     uint32 const healthBefore = target->GetHealth();
     uint32 const dealtDamage = Unit::DealDamage(caster, target, damage, &cleanDamage, DOT,

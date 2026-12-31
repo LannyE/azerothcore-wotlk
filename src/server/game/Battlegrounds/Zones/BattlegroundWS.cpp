@@ -703,7 +703,7 @@ void BattlegroundWS::HandleBotAreaTrigger(Creature* bot, uint32 trigger)
 
 bool BattlegroundWS::SetupBattleground()
 {
-    _wsReputationRate = sWorld->getRate(RATE_REPUTATION_GAIN_WSG);
+    _wsReputationRate = sWorld->getFloatConfig(RATE_REPUTATION_GAIN_WSG);
 
     if (sBattlegroundMgr->IsBGWeekend(GetBgTypeID(true)))
     {
