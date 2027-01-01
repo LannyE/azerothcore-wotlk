@@ -16,6 +16,7 @@
  */
 
 #include "Player.h"
+#include "AccountFlags.h"
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
 #include "AreaDefines.h"
@@ -52,6 +53,11 @@
 #include "GameTime.h"
 #include "GossipDef.h"
 #include "GridNotifiers.h"
+/// @todo: this import is not necessary for compilation and marked as unused by the IDE
+//  however, for some reasons removing it would cause a damn linking issue
+//  there is probably some underlying problem with imports which should properly addressed
+//  see: https://github.com/azerothcore/azerothcore-wotlk/issues/9766
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "GroupMgr.h"
 #include "Guild.h"
@@ -61,6 +67,7 @@
 #include "InstanceScript.h"
 #include "Item.h"
 #include "ItemRecovery.h"
+#include "Language.h"
 #include "LFGMgr.h"
 #include "Log.h"
 #include "LootItemStorage.h"
@@ -120,12 +127,6 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-/// @todo: this import is not necessary for compilation and marked as unused by the IDE
-//  however, for some reasons removing it would cause a damn linking issue
-//  there is probably some underlying problem with imports which should properly addressed
-//  see: https://github.com/azerothcore/azerothcore-wotlk/issues/9766
-#include "GridNotifiersImpl.h"
 
 //npcbot
 #include "botconfig.h"
@@ -9707,7 +9708,8 @@ void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
         pet->AddObjectToRemoveList();
         pet->m_removed = true;
 
-        if (pet->isControlled())
+        // The bar of a charmed unit stays
+        if (pet->isControlled() && !GetCharmGUID())
         {
             WorldPacket data(SMSG_PET_SPELLS, 8);
             data << uint64(0);
@@ -10077,6 +10079,10 @@ bool Player::IsChatFiltered(std::string_view text)
 
 void Player::PetSpellInitialize()
 {
+    // The client has one bar for both, the bar of a charmed unit stays until the charm ends
+    if (GetCharmGUID())
+        return;
+
     Pet* pet = GetPet();
 
     if (!pet)
@@ -10120,8 +10126,7 @@ void Player::PetSpellInitialize()
 
     std::as_const(*pet).GetSpellHistory()->WritePacket<Pet>(data);
 
-    if (!GetCharmGUID())
-        SendPetGUIDs();
+    SendPetGUIDs();
 
     SendDirectMessage(&data);
 }
