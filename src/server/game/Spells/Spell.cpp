@@ -31,12 +31,14 @@
 #include "GameObjectAI.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "InstanceScript.h"
 #include "Item.h"
 #include "IVMapMgr.h"
 #include "Log.h"
 #include "LootMgr.h"
+#include "LootStore.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
@@ -69,12 +71,6 @@
 #include <G3D/g3dmath.h>
 #include <optional>
 #include <utility>
-
-/// @todo: this import is not necessary for compilation and marked as unused by the IDE
-//  however, for some reasons removing it would cause a damn linking issue
-//  there is probably some underlying problem with imports which should properly addressed
-//  see: https://github.com/azerothcore/azerothcore-wotlk/issues/9766
-#include "GridNotifiersImpl.h"
 
 //npcbot
 #include "botmgr.h"
@@ -1694,6 +1690,10 @@ void Spell::SelectImplicitAreaTargets(SpellEffIndex effIndex, SpellImplicitTarge
         {
             if (Unit const* unitCaster = m_caster->ToUnit())
                 maxTargets += unitCaster->GetTotalAuraModifierByAffectMask(SPELL_AURA_MOD_MAX_AFFECTED_TARGETS, m_spellInfo);
+            //npcbot - apply bot spell max targets mods
+            if (m_caster->IsNPCBot())
+                m_caster->ToCreature()->ApplyCreatureSpellMaxTargetsMods(m_spellInfo, maxTargets);
+            //end npcbot
             Acore::Containers::RandomResize(targets, maxTargets);
         }
 
@@ -1844,6 +1844,17 @@ void Spell::SelectImplicitCasterDestTargets(SpellEffIndex effIndex, SpellImplici
                         float const prevGround = ground;
                         tstZ = map->GetHeight(phasemask, tstX, tstY, prevZ + maxtravelDistZ, true);
                         ground = tstZ;
+
+                        // No floor in reach means that the terrain rises steeply here
+                        float const stepGround = ground > INVALID_HEIGHT ? ground : map->GetGridHeight(tstX, tstY);
+                        if (map->IsImpassable(tstX, tstY, std::max(prevZ, stepGround)))
+                        {
+                            destx = prevX;
+                            desty = prevY;
+                            if (j < 2)
+                                destz = pos.GetPositionZ();
+                            break;
+                        }
 
                         if (!isCasterInWater)
                         {
@@ -2007,6 +2018,9 @@ void Spell::SelectImplicitCasterDestTargets(SpellEffIndex effIndex, SpellImplici
                         destx = destx - (0.6 * cos(pos.GetOrientation()));
                         desty = desty - (0.6 * sin(pos.GetOrientation()));
                     }
+
+                    map->StopBeforeImpassable(
+                        pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), destx, desty, z);
 
                     lastpos.Relocate(destx, desty, z, pos.GetOrientation());
                     dest = SpellDestination(lastpos);
@@ -4295,9 +4309,11 @@ void Spell::cancel(bool bySelf)
     switch (oldState)
     {
         case SPELL_STATE_PREPARING:
-            CancelGlobalCooldown();
+            // Send the result first so CancelGlobalCooldown knows whether the controller was notified
             if (!autoRepeat)
                 SendCastResult(SPELL_FAILED_INTERRUPTED);
+
+            CancelGlobalCooldown();
 
             if (unitCaster && unitCaster->IsPlayer())
             {
@@ -4308,6 +4324,9 @@ void Spell::cancel(bool bySelf)
         case SPELL_STATE_DELAYED:
             if (!autoRepeat)
                 SendInterrupted(SPELL_FAILED_INTERRUPTED);
+            // The shots are casts of their own, only this ends the wind-up (and its sound) for other players
+            else if (oldState == SPELL_STATE_PREPARING && !HasTriggeredCastFlag(TRIGGERED_CAST_DIRECTLY))
+                SendInterrupted(SPELL_FAILED_DONT_REPORT, true);
 
             break;
         case SPELL_STATE_CASTING:
@@ -5551,6 +5570,7 @@ void Spell::SendPetCastResult(SpellCastResult result, uint32* param1 /*= nullptr
     WriteCastResultInfo(data, player, m_spellInfo, m_cast_count, result, m_customError, param1, param2);
 
     player->SendDirectMessage(&data);
+    _petCastFailedSent = true;
 }
 
 void Spell::SendSpellStart()
@@ -6158,7 +6178,7 @@ void Spell::ExecuteLogEffectResurrect(uint8 effIndex, Unit* target)
     *m_effectExecuteData[effIndex] << target->GetPackGUID();
 }
 
-void Spell::SendInterrupted(uint8 result)
+void Spell::SendInterrupted(uint8 result, bool othersOnly /*= false*/)
 {
     auto buildPacket = [&](uint16 opcode, uint8 castCount)
     {
@@ -6170,11 +6190,14 @@ void Spell::SendInterrupted(uint8 result)
         return data;
     };
 
-    WorldPacket failure = buildPacket(SMSG_SPELL_FAILURE, m_cast_count);
-    m_caster->SendMessageToSet(&failure, true);
+    if (!othersOnly)
+    {
+        WorldPacket failure = buildPacket(SMSG_SPELL_FAILURE, m_cast_count);
+        m_caster->SendMessageToSet(&failure, true);
+    }
 
     WorldPacket failedOther = buildPacket(SMSG_SPELL_FAILED_OTHER, m_cast_count);
-    m_caster->SendMessageToSet(&failedOther, true);
+    m_caster->SendMessageToSet(&failedOther, !othersOnly);
 
     if (_resumedCastBarViewers.empty())
         return;
@@ -7110,7 +7133,7 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* param1, uint32* param2)
         if (m_spellInfo->Effects[j].TargetA.GetTarget() == TARGET_UNIT_PET)
         {
             //npcbot: allow bot pet as target
-            if (unitCaster->IsNPCBot() && unitCaster->ToCreature()->GetBotsPet())
+            if (unitCaster && unitCaster->IsNPCBot() && unitCaster->ToCreature()->GetBotsPet())
                 break;
             else
             //end npcbot
@@ -10776,7 +10799,11 @@ void Spell::TriggerGlobalCooldown()
 
 bool Spell::DropsGlobalCooldownOnFail() const
 {
-    // Pets keep their cooldown, PetAI would retry on every update. SendCastResult tells charmed players nothing.
+    if (_fromController)
+        return _petCastFailedSent;
+
+    // AI-initiated pet casts keep their cooldown, PetAI would retry on every update.
+    // SendCastResult tells charmed players nothing.
     Player const* player = m_caster->ToPlayer();
     return player && (!player->IsCharmed() || _fromClient);
 }
@@ -10787,7 +10814,8 @@ void Spell::CancelGlobalCooldown()
     if (!unitCaster)
         return;
 
-    if (!m_spellInfo->StartRecoveryTime)
+    // A pet or vehicle spell without one got the minimum cooldown, the client drops that too
+    if (!m_spellInfo->StartRecoveryTime && !_petCastFailedSent)
         return;
 
     // Cancel global cooldown when interrupting current cast

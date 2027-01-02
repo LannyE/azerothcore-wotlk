@@ -226,6 +226,15 @@ void Arena::HandlePlayerKillBot(Creature* victim, Player* killer)
 }
 //end npcbot
 
+void Arena::HandlePlayerResurrect(Player* player)
+{
+    // The result screen keeps the last count, and a player who leaves is no longer in the list
+    if (GetStatus() == STATUS_WAIT_LEAVE || !IsPlayerInBattleground(player->GetGUID()))
+        return;
+
+    UpdateArenaWorldState();
+}
+
 void Arena::RemovePlayerAtLeave(Player* player)
 {
     if (isRated() && GetStatus() == STATUS_IN_PROGRESS)
