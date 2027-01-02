@@ -60,6 +60,7 @@ protected:
     void UpdateArenaWorldState();
 
     void HandleKillPlayer(Player* player, Player* killer) override;
+    void HandlePlayerResurrect(Player* player) override;
 
 private:
     void RemovePlayerAtLeave(Player* player) override;

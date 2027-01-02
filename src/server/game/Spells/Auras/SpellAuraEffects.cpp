@@ -26,9 +26,11 @@
 #include "CreatureData.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "InstanceScript.h"
 #include "Log.h"
+#include "LootStore.h"
 #include "ObjectAccessor.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
@@ -55,11 +57,6 @@
 #include "botmgr.h"
 //end npcbot
 
-/// @todo: this import is not necessary for compilation and marked as unused by the IDE
-//  however, for some reasons removing it would cause a damn linking issue
-//  there is probably some underlying problem with imports which should properly addressed
-//  see: https://github.com/azerothcore/azerothcore-wotlk/issues/9766
-#include "GridNotifiersImpl.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -1070,7 +1067,7 @@ void AuraEffect::UpdatePeriodic(Unit* caster)
                                     if (aurEff->GetAuraType() == SPELL_AURA_MOD_POWER_REGEN)
                                     {
                                         aurEff->ChangeAmount(GetAmount());
-                                        m_isPeriodic = false;
+                                        SetPeriodic(false);
                                     }
                                 }
                                 break;
@@ -6635,8 +6632,9 @@ void AuraEffect::HandlePeriodicDamageAurasTick(Unit* target, Unit* caster) const
         else
             damage *= 3;
     }
-    //end npcbot
 
+    if (!crit)
+    //end npcbot
     if ((crit = roll_chance_f(GetCritChance())))
         damage = Unit::SpellCriticalDamageBonus(caster, m_spellInfo, damage, target);
 
